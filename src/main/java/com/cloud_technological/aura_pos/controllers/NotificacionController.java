@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.cloud_technological.aura_pos.dto.inventario.VencimientoLoteDto;
 import com.cloud_technological.aura_pos.dto.notificacion.NotificacionDto;
+import com.cloud_technological.aura_pos.dto.tareas.TareaDtos.Resumen;
+import com.cloud_technological.aura_pos.dto.tareas.TareaDtos.TareaNueva;
 import com.cloud_technological.aura_pos.entity.SolicitudActivacionElectronicaEntity;
 import com.cloud_technological.aura_pos.repositories.dashboard.DashboardQueryRepository;
 import com.cloud_technological.aura_pos.repositories.firma_contable.ActivacionElectronicaQueryRepository.SolicitudActivacionFila;
@@ -21,6 +23,7 @@ import com.cloud_technological.aura_pos.repositories.inventario.LoteQueryReposit
 import com.cloud_technological.aura_pos.services.firma_contable.ActivacionElectronicaService;
 import com.cloud_technological.aura_pos.services.nube.NubeEspacioService;
 import com.cloud_technological.aura_pos.services.nube.NubeEspacioService.EstadoEspacio;
+import com.cloud_technological.aura_pos.services.tareas.TareaService;
 import com.cloud_technological.aura_pos.utils.ApiResponse;
 import com.cloud_technological.aura_pos.utils.SecurityUtils;
 
@@ -95,6 +98,11 @@ public class NotificacionController {
                     "Están por debajo de su stock mínimo.",
                     stockBajo, null, "/inventario/stock", "Revisar inventario"));
         }
+        try {
+            agregarTareas(empresaId, notificaciones);
+        } catch (Exception e) {
+            log.warn("Campana: no se pudieron leer las tareas: {}", e.getMessage());
+        }
         agregarCartera(empresaId, notificaciones);
         try {
             agregarFirmaContable(empresaId, notificaciones);
@@ -107,6 +115,62 @@ public class NotificacionController {
             log.warn("Campana: no se pudo leer el espacio de la nube: {}", e.getMessage());
         }
                 return new ResponseEntity<>(new ApiResponse<>(HttpStatus.OK.value(), "", false, notificaciones), HttpStatus.OK);
+    }
+
+    @Autowired
+    private TareaService tareaService;
+
+    /**
+     * Tareas del usuario de la sesión (docs/PLAN_TAREAS.md): las suyas vencidas,
+     * devueltas y abiertas, y las que asignó y esperan su revisión. Van primero.
+     */
+    private void agregarTareas(Integer empresaId, List<NotificacionDto> notificaciones) {
+        Long usuarioId = securityUtils.getUsuarioId();
+        if (empresaId == null || usuarioId == null) return;
+        Resumen r = tareaService.resumen(empresaId, usuarioId);
+        List<NotificacionDto> tareas = new ArrayList<>();
+        if (r.getVencidas() > 0) {
+            tareas.add(new NotificacionDto("TAREAS_VENCIDAS", "danger",
+                    r.getVencidas() == 1 ? "1 tarea vencida" : r.getVencidas() + " tareas vencidas",
+                    "Ya pasó la fecha límite y siguen sin terminar.",
+                    r.getVencidas(), null, "/tareas/mis-tareas", "Ver mis tareas"));
+        }
+        if (r.getDevueltas() > 0) {
+            tareas.add(new NotificacionDto("TAREAS_DEVUELTAS", "warn",
+                    r.getDevueltas() == 1 ? "Te devolvieron 1 tarea" : "Te devolvieron " + r.getDevueltas() + " tareas",
+                    "Revisa el comentario de quien la asignó y vuelve a entregarla.",
+                    r.getDevueltas(), null, "/tareas/mis-tareas", "Ver qué falta"));
+        }
+        // Recién asignadas que no ha abierto: una por una (las 3 más recientes) o agrupadas.
+        List<TareaNueva> nuevas = tareaService.nuevasSinVer(empresaId, usuarioId);
+        if (nuevas.size() <= 3) {
+            for (TareaNueva n : nuevas) {
+                tareas.add(new NotificacionDto("TAREA_NUEVA", "ALTA".equals(n.getPrioridad()) ? "warn" : "info",
+                        "Te asignaron: " + n.getTitulo(),
+                        "De " + n.getAsignadoPorNombre() + ". Ábrela para verla completa.",
+                        1, null, "/tareas/mis-tareas?tareaId=" + n.getId(), "Ver tarea"));
+            }
+        } else {
+            tareas.add(new NotificacionDto("TAREA_NUEVA", "info",
+                    "Te asignaron " + nuevas.size() + " tareas nuevas",
+                    "Todavía no las has abierto.",
+                    nuevas.size(), null, "/tareas/mis-tareas", "Ver mis tareas"));
+        }
+        // Las nuevas ya tienen su aviso; las vencidas y devueltas también.
+        int otrasAbiertas = Math.max(0, r.getAbiertas() - r.getVencidas() - r.getDevueltas() - nuevas.size());
+        if (otrasAbiertas > 0) {
+            tareas.add(new NotificacionDto("TAREAS_PENDIENTES", "info",
+                    otrasAbiertas == 1 ? "Tienes 1 tarea pendiente" : "Tienes " + otrasAbiertas + " tareas pendientes",
+                    "Tareas que te asignaron y están por hacer.",
+                    otrasAbiertas, null, "/tareas/mis-tareas", "Ver mis tareas"));
+        }
+        if (r.getPorRevisar() > 0) {
+            tareas.add(new NotificacionDto("TAREAS_POR_REVISAR", "warn",
+                    r.getPorRevisar() == 1 ? "1 tarea espera tu revisión" : r.getPorRevisar() + " tareas esperan tu revisión",
+                    "Las terminaron: apruébalas o devuélvelas con lo que falta.",
+                    r.getPorRevisar(), null, "/tareas/asignadas", "Revisar"));
+        }
+        notificaciones.addAll(0, tareas);
     }
 
     @Autowired

@@ -46,6 +46,8 @@ public class CorreoService {
     public static final String COTIZACION = "COTIZACION";
     public static final String SERVICIO_TECNICO = "SERVICIO_TECNICO";
     public static final String NOMINA = "NOMINA";
+    /** Aviso de tarea asignada, reasignada o reabierta (documento_id = la tarea). */
+    public static final String TAREA = "TAREA";
     /** Cobro de cartera: documento_id = el cliente (tercero). */
     public static final String COBRO = "COBRO";
     /** Acceso inicial o reenviado del administrador: documento_id = la empresa. */
