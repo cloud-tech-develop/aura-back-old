@@ -27,6 +27,8 @@ public final class PermisoRutas {
     static final List<String> LIBRES = List.of(
             "/api/auth", "/api/public", "/api/platform", "/api/permisos/mios", "/api/municipios",
             "/api/notificaciones", "/api/storage", "/api/documentos",
+            // Las tareas del propio usuario: TareaService solo deja ver y mover las suyas.
+            "/api/mis-tareas",
             // La revisa EmpresaController con la acción especial caja.usuarios:EDITAR_EMPRESA.
             "/api/empresa/datos");
 
@@ -61,6 +63,8 @@ public final class PermisoRutas {
         m.put("/api/dashboard", List.of("principal.dashboard"));
         // Nube de documentos (PLAN_NUBE_DOCUMENTOS): el servicio además revisa el permiso siempre.
         m.put("/api/nube", List.of("principal.documentos"));
+        // Tareas (PLAN_TAREAS): asignar y revisar; "Mis tareas" es libre (/api/mis-tareas).
+        m.put("/api/tareas", List.of("tareas.equipo"));
         // Servicio técnico (PLAN_SERVICIO_TECNICO): módulo opcional por empresa.
         m.put("/api/servicio-tecnico", List.of("servicio-tecnico.ordenes"));
         m.put("/api/servicio-tecnico/config", List.of("servicio-tecnico.configuracion"));

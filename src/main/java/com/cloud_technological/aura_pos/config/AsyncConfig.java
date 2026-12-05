@@ -60,6 +60,23 @@ public class AsyncConfig {
      * tarea él mismo en vez de descartarla. Un proceso de nómina descartado
      * dejaría su fila en PENDIENTE para siempre.
      */
+    /**
+     * Correos de aviso (tareas asignadas…): pocos hilos y cola amplia; si se
+     * llena, envía el mismo hilo que lo pidió en vez de perder el aviso.
+     */
+    @Bean(name = "correoExecutor")
+    public Executor correoExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(2);
+        executor.setQueueCapacity(200);
+        executor.setThreadNamePrefix("correo-");
+        executor.setRejectedExecutionHandler(
+                new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+        executor.initialize();
+        return executor;
+    }
+
     @Bean(name = "nominaExecutor")
     public Executor nominaExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

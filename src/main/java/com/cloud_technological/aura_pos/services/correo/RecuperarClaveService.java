@@ -2,7 +2,6 @@ package com.cloud_technological.aura_pos.services.correo;
 
 import java.time.LocalDateTime;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,7 +11,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.cloud_technological.aura_pos.entity.PasswordResetTokenEntity;
-import com.cloud_technological.aura_pos.entity.TerceroEntity;
 import com.cloud_technological.aura_pos.entity.UsuarioEntity;
 import com.cloud_technological.aura_pos.repositories.users.PasswordResetTokenRepository;
 import com.cloud_technological.aura_pos.repositories.users.UsuarioJPARepository;
@@ -44,7 +42,6 @@ public class RecuperarClaveService {
     /** Tipo del correo en correo_envio; documento_id = el usuario. */
     public static final String TIPO = "CLAVE";
 
-    private static final Pattern CORREO = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
 
     private final CorreoService correos;
     private final UsuarioJPARepository usuarioRepo;
@@ -67,7 +64,7 @@ public class RecuperarClaveService {
         UsuarioEntity u = usuarioRepo.findByUsername(usuario.trim()).orElse(null);
         if (u == null || !Boolean.TRUE.equals(u.getActivo()) || u.getEmpresa() == null) return;
 
-        String destino = correoDe(u);
+        String destino = CorreoUsuario.de(u);
         if (destino == null) {
             log.info("Recuperar contraseña: el usuario {} no tiene correo registrado", u.getId());
             return;
@@ -102,7 +99,7 @@ public class RecuperarClaveService {
     public void avisarCambio(Integer usuarioId) {
         UsuarioEntity u = usuarioId != null ? usuarioRepo.findById(usuarioId).orElse(null) : null;
         if (u == null || u.getEmpresa() == null) return;
-        String destino = correoDe(u);
+        String destino = CorreoUsuario.de(u);
         if (destino == null) return;
         String mensaje = "Hola,\n\nLa contraseña de su usuario " + u.getUsername() + " en Aura se cambió y se "
                 + "cerraron las sesiones abiertas.\n\n"
@@ -120,19 +117,5 @@ public class RecuperarClaveService {
         } catch (Exception ex) {
             log.warn("Correo de contraseña al usuario {} falló: {}", u.getId(), ex.getMessage());
         }
-    }
-
-    /** El usuario si es un correo; si no, el correo de su tercero. */
-    private static String correoDe(UsuarioEntity u) {
-        if (esCorreo(u.getUsername())) return u.getUsername().trim();
-        TerceroEntity t = u.getTercero();
-        if (t == null) return null;
-        if (esCorreo(t.getEmail())) return t.getEmail().trim();
-        if (esCorreo(t.getEmailFe())) return t.getEmailFe().trim();
-        return null;
-    }
-
-    private static boolean esCorreo(String v) {
-        return v != null && CORREO.matcher(v.trim()).matches();
     }
 }
