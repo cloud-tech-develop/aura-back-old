@@ -13,6 +13,7 @@ public class DashboardDto {
     private ResumenVentasDto ventasMes;
     private BigDecimal totalComprasMes;
     private BigDecimal totalInventarioCosto;
+    private ProyeccionVentaInventarioDto proyeccionVenta;
     private List<ProductoStockBajoDto> stockBajo;
     private List<LoteVencimientoDto> lotesProximosVencer;
     private List<VentaRecienteDto> ultimasVentas;

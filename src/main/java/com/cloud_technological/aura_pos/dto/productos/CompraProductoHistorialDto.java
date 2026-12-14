@@ -27,6 +27,8 @@ public class CompraProductoHistorialDto {
     private BigDecimal descuentoPct;
     /** Costo unitario neto de descuento (sin fletes ni IVA). */
     private BigDecimal costoNeto;
+    /** Costo neto más el IVA que cobró esa compra. */
+    private BigDecimal costoNetoConIva;
     private BigDecimal subtotalLinea;
     private String presentacionNombre;
     private BigDecimal cantidadPresentacion;

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -37,6 +38,7 @@ import com.cloud_technological.aura_pos.services.ConsumoComposicionService;
 import com.cloud_technological.aura_pos.services.CostoHistorialService;
 import com.cloud_technological.aura_pos.services.OrigenCosto;
 import com.cloud_technological.aura_pos.services.ProductoService;
+import com.cloud_technological.aura_pos.utils.Ean13Interno;
 import com.cloud_technological.aura_pos.utils.ClasificacionItem;
 import com.cloud_technological.aura_pos.utils.GlobalException;
 import com.cloud_technological.aura_pos.utils.PageableDto;
@@ -50,6 +52,8 @@ public class ProductoServiceImpl implements ProductoService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cloud_technological.aura_pos.services.permisos.BitacoraService bitacora;
 
+
+    private static final int INTENTOS_CODIGO = 10;
 
     private static final List<String> USOS = List.of("VENTA", "INSUMO", "AMBOS");
 
@@ -310,32 +314,39 @@ public class ProductoServiceImpl implements ProductoService {
         if (entity.getCodigoBarras() != null && !entity.getCodigoBarras().isBlank())
             return productoMapper.toDto(entity);
 
-        String codigo = codigoEan13Interno(entity.getId());
-
-        if (productoRepository.existeCodigoBarrasExcluyendo(codigo, empresaId, id)
-                || productoRepository.codigoUsadoPorPresentacion(codigo, empresaId))
-            throw new GlobalException(HttpStatus.CONFLICT,
-                    "El código " + codigo + " ya está en uso; asígnelo manualmente desde el producto");
-
-        entity.setCodigoBarras(codigo);
+        entity.setCodigoBarras(codigoLibre(id, empresaId));
         return productoMapper.toDto(productoJPARepository.save(entity));
     }
 
-    /**
-     * EAN-13 de uso interno: prefijo 200 (rango reservado, no lo asigna GS1) +
-     * el id del producto + dígito de control. Determinista, así el mismo
-     * producto siempre recibe el mismo código.
-     */
-    private String codigoEan13Interno(Long productoId) {
-        if (productoId > 999_999_999L)
-            throw new GlobalException(HttpStatus.BAD_REQUEST,
-                    "El id del producto no cabe en un EAN-13; asigne el código manualmente");
+    @Override
+    @Transactional
+    public ProductoDto quitarCodigoBarras(Long id, Integer empresaId) {
+        ProductoEntity entity = productoJPARepository.findByIdAndEmpresaId(id, empresaId)
+                .orElseThrow(() -> new GlobalException(HttpStatus.NOT_FOUND, "Producto no encontrado"));
 
-        String base = "200" + String.format("%09d", productoId);
-        int suma = 0;
-        for (int i = 0; i < 12; i++)
-            suma += Character.getNumericValue(base.charAt(i)) * (i % 2 == 0 ? 1 : 3);
-        return base + ((10 - (suma % 10)) % 10);
+        String anterior = entity.getCodigoBarras();
+        entity.setCodigoBarras(null);
+        ProductoEntity guardado = productoJPARepository.save(entity);
+
+        // Las etiquetas ya pegadas dejan de leerse: queda quién lo quitó y cuál era.
+        if (bitacora != null && anterior != null && !anterior.isBlank()) {
+            bitacora.registrar("catalogo.productos", "EDITAR", "producto", id,
+                    "Quitó el código de barras " + anterior + " de " + guardado.getNombre(),
+                    Map.of("codigoBarras", anterior), null);
+        }
+        return productoMapper.toDto(guardado);
+    }
+
+    /** Código interno que no use otro producto ni una presentación de la empresa. */
+    private String codigoLibre(Long productoId, Integer empresaId) {
+        for (int i = 0; i < INTENTOS_CODIGO; i++) {
+            String codigo = Ean13Interno.nuevo();
+            if (!productoRepository.existeCodigoBarrasExcluyendo(codigo, empresaId, productoId)
+                    && !productoRepository.codigoUsadoPorPresentacion(codigo, empresaId))
+                return codigo;
+        }
+        throw new GlobalException(HttpStatus.CONFLICT,
+                "No se encontró un código libre; asígnelo manualmente desde el producto");
     }
 
     /** Un código de producto no puede repetir el de una presentación: el escáner no sabría cuál vender. */

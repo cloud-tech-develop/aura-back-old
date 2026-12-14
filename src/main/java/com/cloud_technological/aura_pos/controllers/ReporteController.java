@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.cloud_technological.aura_pos.dto.reportes.ReporteInventarioLineaDto;
 import com.cloud_technological.aura_pos.dto.reportes.ReporteMargenesProductoDto;
 import com.cloud_technological.aura_pos.dto.reportes.ReporteMovimientosCajaDto;
 import com.cloud_technological.aura_pos.dto.reportes.ReporteResumenAvanzadoDto;
@@ -298,6 +299,12 @@ public class ReporteController {
     }
 
     // ── INVENTARIO ──────────────────────────────────────────
+    /** Informe de stock en pantalla: lo mismo que bajan el Excel y el PDF. */
+    @GetMapping("/inventario")
+    public ResponseEntity<ApiResponse<List<ReporteInventarioLineaDto>>> inventario() {
+        return ResponseEntity.ok(new ApiResponse<>(200, "OK", false, reporteInventarioService.lineas()));
+    }
+
     @GetMapping("/inventario/excel")
     public ResponseEntity<byte[]> inventarioExcel() {
         byte[] bytes = reporteInventarioService.generarExcel();

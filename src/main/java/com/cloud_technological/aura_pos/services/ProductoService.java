@@ -35,6 +35,12 @@ public interface ProductoService {
      */
     ProductoDto generarCodigoBarras(Long id, Integer empresaId);
 
+    /**
+     * Deja el producto sin código de barras para poder generarle otro (distinto)
+     * o escribir uno a mano. Las etiquetas ya impresas dejan de leerse.
+     */
+    ProductoDto quitarCodigoBarras(Long id, Integer empresaId);
+
     /** Buscador para merma y obsequio: incluye insumos y productos ocultos del POS. */
     List<ProductoInventarioDto> buscarInventario(Integer empresaId, Long sucursalId, String search);
     /** Coincidencia exacta por SKU o código de barras (escáner). */

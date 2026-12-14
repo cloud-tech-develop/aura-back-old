@@ -220,6 +220,16 @@ public class ProductoController {
                 HttpStatus.OK);
     }
 
+    /** Quita el código de barras del producto; después se le puede generar otro. */
+    @PatchMapping("/{id}/codigo-barras/quitar")
+    public ResponseEntity<ApiResponse<ProductoDto>> quitarCodigoBarras(@PathVariable Long id) {
+        Integer empresaId = securityUtils.getEmpresaId();
+        ProductoDto result = productoService.quitarCodigoBarras(id, empresaId);
+        return new ResponseEntity<>(
+                new ApiResponse<>(HttpStatus.OK.value(), "Código de barras eliminado", false, result),
+                HttpStatus.OK);
+    }
+
     /** El form de merma/obsequio manda la sucursal elegida; si no, la del token. */
     private Long resolverSucursal(Long sucursalId) {
         return sucursalId != null ? sucursalId : securityUtils.getSucursalId();

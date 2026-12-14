@@ -28,6 +28,7 @@ public class ProductoCostoHistorialQueryRepository {
                 SELECT p.id AS producto_id, p.nombre AS producto_nombre, p.sku AS producto_sku,
                        um.abreviatura AS unidad_abreviatura,
                        COALESCE(p.costo, 0) AS costo_actual,
+                       COALESCE(p.iva_porcentaje, 0) AS iva_porcentaje,
                        (SELECT COALESCE(SUM(i.stock_actual), 0) FROM inventario i WHERE i.producto_id = p.id) AS stock_actual
                   FROM producto p
                   LEFT JOIN unidad_medida um ON um.id = p.unidad_medida_base_id
@@ -67,6 +68,9 @@ public class ProductoCostoHistorialQueryRepository {
                        d.cantidad, d.costo_unitario, d.descuento_pct,
                        CASE WHEN COALESCE(d.cantidad, 0) = 0 THEN d.costo_unitario
                             ELSE ROUND(d.subtotal_linea / d.cantidad, 6) END AS costo_neto,
+                       CASE WHEN COALESCE(d.cantidad, 0) = 0 THEN d.costo_unitario
+                            ELSE ROUND((d.subtotal_linea + COALESCE(d.impuesto_valor, 0)) / d.cantidad, 6) END
+                            AS costo_neto_con_iva,
                        d.subtotal_linea,
                        pp.nombre AS presentacion_nombre, d.cantidad_presentacion, d.costo_presentacion
                   FROM compra_detalle d

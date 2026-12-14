@@ -30,6 +30,7 @@ public class DashboardServiceImpl implements DashboardService{
         dashboard.setTopProductos(dashboardRepository.topProductosMes(empresaId));
         dashboard.setUltimosMovimientos(dashboardRepository.ultimosMovimientos(empresaId));
         dashboard.setTotalInventarioCosto(dashboardRepository.totalInventarioCosto(empresaId));
+        dashboard.setProyeccionVenta(dashboardRepository.proyeccionVentaInventario(empresaId));
         return dashboard;
     }
 
