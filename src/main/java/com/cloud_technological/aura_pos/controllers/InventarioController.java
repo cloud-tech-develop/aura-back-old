@@ -21,8 +21,10 @@ import com.cloud_technological.aura_pos.dto.inventario.CreateInventarioDto;
 import com.cloud_technological.aura_pos.dto.inventario.HistorialProductoResponseDto;
 import com.cloud_technological.aura_pos.dto.inventario.InventarioDto;
 import com.cloud_technological.aura_pos.dto.inventario.InventarioTableDto;
+import com.cloud_technological.aura_pos.dto.inventario.ReporteStockMinimoLineaDto;
 import com.cloud_technological.aura_pos.dto.inventario.UpdateInventarioDto;
 import com.cloud_technological.aura_pos.services.InventarioService;
+import com.cloud_technological.aura_pos.services.ReporteStockMinimoService;
 import com.cloud_technological.aura_pos.utils.ApiResponse;
 import com.cloud_technological.aura_pos.utils.GlobalException;
 import com.cloud_technological.aura_pos.utils.PageableDto;
@@ -34,6 +36,9 @@ public class InventarioController {
     
     @Autowired
     private InventarioService inventarioService;
+
+    @Autowired
+    private ReporteStockMinimoService reporteStockMinimoService;
 
     @Autowired
     private SecurityUtils securityUtils;
@@ -62,6 +67,16 @@ public class InventarioController {
             @org.springframework.web.bind.annotation.RequestParam(required = false) Long bodegaId) {
         Integer empresaId = securityUtils.getEmpresaId();
         var result = inventarioService.sugeridoCompra(empresaId, sucursalId, bodegaId);
+        return new ResponseEntity<>(new ApiResponse<>(HttpStatus.OK.value(), "", false, result), HttpStatus.OK);
+    }
+
+    /** Reporte de existencias frente al stock mínimo, por bodega. */
+    @GetMapping("/reporte-minimos")
+    public ResponseEntity<ApiResponse<List<ReporteStockMinimoLineaDto>>> reporteMinimos(
+            @RequestParam(required = false) Long sucursalId,
+            @RequestParam(required = false) Long bodegaId) {
+        Integer empresaId = securityUtils.getEmpresaId();
+        List<ReporteStockMinimoLineaDto> result = reporteStockMinimoService.generar(empresaId, sucursalId, bodegaId);
         return new ResponseEntity<>(new ApiResponse<>(HttpStatus.OK.value(), "", false, result), HttpStatus.OK);
     }
 

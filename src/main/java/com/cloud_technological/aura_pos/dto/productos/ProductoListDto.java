@@ -2,6 +2,8 @@ package com.cloud_technological.aura_pos.dto.productos;
 
 import java.math.BigDecimal;
 
+import com.cloud_technological.aura_pos.utils.CostoIva;
+
 import lombok.Getter;
 import lombok.Setter;
 
@@ -22,4 +24,9 @@ public class ProductoListDto {
     /** Lo usa la pantalla de etiquetas para saber si el producto ya tiene código impreso. */
     private String codigoBarras;
     private String categoriaNombre;
+
+    /** Costo con el IVA del producto ({@code costo} va sin IVA). */
+    public BigDecimal getCostoConIva() {
+        return CostoIva.conIva(costo, ivaPorcentaje);
+    }
 }

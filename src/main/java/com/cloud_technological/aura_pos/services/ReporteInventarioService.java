@@ -1,35 +1,30 @@
 package com.cloud_technological.aura_pos.services;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
-import org.apache.poi.ss.usermodel.BorderStyle;
-import org.apache.poi.ss.usermodel.Cell;
-import org.apache.poi.ss.usermodel.CellStyle;
-import org.apache.poi.ss.usermodel.FillPatternType;
-import org.apache.poi.ss.usermodel.HorizontalAlignment;
-import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.ss.usermodel.VerticalAlignment;
-import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
-import org.apache.poi.xssf.usermodel.XSSFColor;
-import org.apache.poi.xssf.usermodel.XSSFFont;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 
 import com.cloud_technological.aura_pos.dto.empresas.EmpresaDto;
-import com.cloud_technological.aura_pos.entity.InventarioEntity;
-import com.cloud_technological.aura_pos.entity.ProductoEntity;
-import com.cloud_technological.aura_pos.repositories.inventario.InventarioJPARepository;
-import com.cloud_technological.aura_pos.repositories.productos.ProductoJPARepository;
+import com.cloud_technological.aura_pos.dto.reportes.PrecioProveedorProductoDto;
+import com.cloud_technological.aura_pos.dto.reportes.ReporteInventarioLineaDto;
+import com.cloud_technological.aura_pos.repositories.compras.PrecioProveedorQueryRepository;
+import com.cloud_technological.aura_pos.repositories.reportes.ReporteInventarioQueryRepository;
+import com.cloud_technological.aura_pos.utils.ExcelEstilos;
 import com.cloud_technological.aura_pos.utils.SecurityUtils;
 import com.itextpdf.io.image.ImageDataFactory;
+import com.itextpdf.kernel.colors.Color;
 import com.itextpdf.kernel.colors.ColorConstants;
 import com.itextpdf.kernel.colors.DeviceRgb;
 import com.itextpdf.kernel.geom.PageSize;
@@ -38,28 +33,25 @@ import com.itextpdf.kernel.pdf.PdfWriter;
 import com.itextpdf.layout.Document;
 import com.itextpdf.layout.borders.Border;
 import com.itextpdf.layout.borders.SolidBorder;
+import com.itextpdf.layout.element.Cell;
 import com.itextpdf.layout.element.Image;
 import com.itextpdf.layout.element.Paragraph;
 import com.itextpdf.layout.element.Table;
 import com.itextpdf.layout.properties.TextAlignment;
 import com.itextpdf.layout.properties.UnitValue;
+import com.itextpdf.layout.properties.VerticalAlignment;
 
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Service
 public class ReporteInventarioService {
-    private final ProductoJPARepository productoRepository;
-    private final InventarioJPARepository inventarioRepository;
-    private final SecurityUtils securityUtils;
-    private final IEmpresaService empresaService;
-
-    // Color palette
-    private static final DeviceRgb INDIGO      = new DeviceRgb(91,  33,  182);
+    /** Encabezados y filas alternas de los PDF de Aura. */
+    private static final DeviceRgb CABECERA    = new DeviceRgb(225, 232, 239);
+    private static final DeviceRgb ALTERNA     = new DeviceRgb(223, 226, 231);
     private static final DeviceRgb DARK_HEADER = new DeviceRgb(30,  41,  59);
     private static final DeviceRgb LIGHT_BG    = new DeviceRgb(248, 250, 252);
     private static final DeviceRgb TEXT_GRAY   = new DeviceRgb(100, 116, 139);
-    private static final DeviceRgb ZEBRA_GRAY  = new DeviceRgb(249, 250, 251);
     private static final DeviceRgb GREEN_BG    = new DeviceRgb(220, 252, 231);
     private static final DeviceRgb GREEN_TEXT  = new DeviceRgb(21,  128, 61);
     private static final DeviceRgb RED_BG      = new DeviceRgb(254, 226, 226);
@@ -67,210 +59,189 @@ public class ReporteInventarioService {
     private static final DeviceRgb AMBER_BG    = new DeviceRgb(254, 243, 199);
     private static final DeviceRgb AMBER_TEXT  = new DeviceRgb(146, 64,  14);
 
-    public ReporteInventarioService(ProductoJPARepository productoRepository,
-                                    InventarioJPARepository inventarioRepository,
+    private static final Locale ES_CO = Locale.forLanguageTag("es-CO");
+    private static final DateTimeFormatter F_FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final String VACIO = "—";
+
+    private static final String[] COLUMNAS_EXCEL = {"SKU / Cód. Barras", "Producto", "Categoría", "Stock",
+            "Costo", "IVA %", "Costo con IVA", "Precio venta",
+            "Proveedor más barato", "Más barato: precio sin IVA", "Más barato: precio con IVA",
+            "Más barato: última compra",
+            "Proveedor más caro", "Más caro: precio sin IVA", "Más caro: precio con IVA", "Estado"};
+
+    private final ReporteInventarioQueryRepository inventarioRepository;
+    private final PrecioProveedorQueryRepository preciosRepository;
+    private final SecurityUtils securityUtils;
+    private final IEmpresaService empresaService;
+
+    public ReporteInventarioService(ReporteInventarioQueryRepository inventarioRepository,
+                                    PrecioProveedorQueryRepository preciosRepository,
                                     SecurityUtils securityUtils,
                                     IEmpresaService empresaService) {
-        this.productoRepository = productoRepository;
         this.inventarioRepository = inventarioRepository;
+        this.preciosRepository = preciosRepository;
         this.securityUtils = securityUtils;
         this.empresaService = empresaService;
     }
 
+    /**
+     * Informe de stock de la empresa: un producto por fila con su existencia, su
+     * costo (sin y con IVA) y el proveedor que lo vende más barato y más caro.
+     */
+    public List<ReporteInventarioLineaDto> lineas() {
+        Integer empresaId = securityUtils.getEmpresaId();
+        List<ReporteInventarioLineaDto> lineas = inventarioRepository.lineas(empresaId);
+        Map<Long, PrecioProveedorProductoDto> precios = preciosRepository.extremosPorProducto(empresaId);
+        lineas.forEach(l -> l.setProveedores(precios.get(l.getProductoId())));
+        return lineas;
+    }
+
     // ── EXCEL ─────────────────────────────────────────────────
     public byte[] generarExcel() {
-        Integer empresaId = securityUtils.getEmpresaId();
-        List<ProductoEntity> productos = productoRepository.findByEmpresaId(empresaId);
-
-        if (productos == null || productos.isEmpty()) {
-            productos = List.of();
-        }
+        List<ReporteInventarioLineaDto> lineas = lineas();
 
         try (XSSFWorkbook wb = new XSSFWorkbook();
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 
             XSSFSheet ws = wb.createSheet("Inventario");
+            ExcelEstilos e = new ExcelEstilos(wb);
+            int fila = e.encabezado(ws, "INFORME DE STOCK",
+                    "Proveedores: último precio de compra de cada uno, con descuento y sin fletes", COLUMNAS_EXCEL);
 
-            XSSFCellStyle hdrStyle   = crearEstiloHeader(wb);
-            XSSFCellStyle dataStyle  = crearEstiloData(wb, false);
-            XSSFCellStyle dataAlt    = crearEstiloData(wb, true);
-            XSSFCellStyle sinStock   = crearEstiloSinStock(wb);
-            XSSFCellStyle inactivo   = crearEstiloInactivo(wb);
-            XSSFCellStyle titleStyle = crearEstiloTitulo(wb);
-            XSSFCellStyle subStyle   = crearEstiloSub(wb);
-
-            // Título
-            Row r0 = ws.createRow(0); r0.setHeightInPoints(30);
-            Cell t = r0.createCell(0);
-            t.setCellValue("REPORTE DE INVENTARIO — AURA POS");
-            t.setCellStyle(titleStyle);
-            ws.addMergedRegion(new CellRangeAddress(0, 0, 0, 7));
-
-            Row r1 = ws.createRow(1); r1.setHeightInPoints(16);
-            Cell sub = r1.createCell(0);
-            sub.setCellValue("Generado el " + LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")));
-            sub.setCellStyle(subStyle);
-            ws.addMergedRegion(new CellRangeAddress(1, 1, 0, 7));
-
-            ws.createRow(2); // separador
-
-            // Encabezados
-            String[] cols = {"SKU / Cód. Barras", "Nombre Producto", "Categoría",
-                    "Stock", "Costo", "Precio Venta", "IVA %", "Estado"};
-            Row rh = ws.createRow(3); rh.setHeightInPoints(22);
-            for (int i = 0; i < cols.length; i++) {
-                Cell c = rh.createCell(i);
-                c.setCellValue(cols[i]);
-                c.setCellStyle(hdrStyle);
+            if (lineas.isEmpty()) {
+                e.filaVacia(ws, fila, COLUMNAS_EXCEL.length, "No hay productos registrados");
             }
-
-            // Datos
-            for (int pi = 0; pi < productos.size(); pi++) {
-                ProductoEntity p = productos.get(pi);
-                Row rd = ws.createRow(4 + pi);
-                rd.setHeightInPoints(26);
-
-                InventarioEntity inv = inventarioRepository.findByProductoId(p.getId())
-                        .stream().findFirst().orElse(null);
-
-                BigDecimal stock = inv != null && inv.getStockActual() != null ? inv.getStockActual() : BigDecimal.ZERO;
-                boolean activo = Boolean.TRUE.equals(p.getActivo());
-                boolean sinStockB = activo && stock.compareTo(BigDecimal.ZERO) == 0;
-
-                XSSFCellStyle st;
-                if (!activo)       st = inactivo;
-                else if (sinStockB) st = sinStock;
-                else               st = pi % 2 == 0 ? dataStyle : dataAlt;
-
-                String sku = p.getSku() != null ? p.getSku()
-                        : (p.getCodigoBarras() != null ? p.getCodigoBarras() : "—");
-
-                setCell(rd, 0, sku, st);
-                setCell(rd, 1, p.getNombre() != null ? p.getNombre() : "—", st);
-                setCell(rd, 2, p.getCategoria() != null ? p.getCategoria().getNombre() : "—", st);
-                setCell(rd, 3, String.valueOf(stock.intValue()), st);
-                setCell(rd, 4, formatCOP(p.getCosto()), st);
-                setCell(rd, 5, formatCOP(p.getPrecio()), st);
-                setCell(rd, 6, p.getIvaPorcentaje() != null ? p.getIvaPorcentaje().toPlainString() + "%" : "0%", st);
-                setCell(rd, 7, activo ? "Activo" : "Inactivo", st);
+            for (int i = 0; i < lineas.size(); i++) {
+                escribirFila(ws.createRow(fila + i), e, i, lineas.get(i));
             }
-
-            // Anchos
-            ws.setColumnWidth(0, 20 * 256);
-            ws.setColumnWidth(1, 38 * 256);
-            ws.setColumnWidth(2, 18 * 256);
-            ws.setColumnWidth(3, 10 * 256);
-            ws.setColumnWidth(4, 14 * 256);
-            ws.setColumnWidth(5, 14 * 256);
-            ws.setColumnWidth(6,  8 * 256);
-            ws.setColumnWidth(7, 12 * 256);
+            e.ajustarAnchos(ws, COLUMNAS_EXCEL.length);
 
             wb.write(out);
             return out.toByteArray();
 
-        } catch (Exception e) {
-            throw new RuntimeException("Error generando Excel de inventario: " + e.getMessage(), e);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Error generando Excel de inventario: " + ex.getMessage(), ex);
         }
+    }
+
+    private void escribirFila(Row r, ExcelEstilos e, int i, ReporteInventarioLineaDto l) {
+        XSSFCellStyle texto = e.fila(i);
+        XSSFCellStyle valor = e.filaValor(i);
+        PrecioProveedorProductoDto p = proveedores(l);
+
+        e.texto(r, 0, l.getSku(), texto);
+        e.texto(r, 1, l.getNombre(), texto);
+        e.texto(r, 2, l.getCategoria(), texto);
+        e.numero(r, 3, l.getStock(), e.filaCantidad(i));
+        e.numero(r, 4, l.getCosto(), valor);
+        e.numero(r, 5, l.getIvaPorcentaje(), e.filaPorcentaje(i));
+        e.numero(r, 6, l.getCostoConIva(), valor);
+        e.numero(r, 7, l.getPrecio(), valor);
+        e.texto(r, 8, p.getBaratoProveedorNombre(), texto);
+        precio(r, 9, p.getBaratoPrecio(), e, i);
+        precio(r, 10, p.getBaratoPrecioConIva(), e, i);
+        e.texto(r, 11, p.getBaratoFecha() != null ? p.getBaratoFecha().format(F_FECHA) : null, texto);
+        e.texto(r, 12, p.getCaroProveedorNombre(), texto);
+        precio(r, 13, p.getCaroPrecio(), e, i);
+        precio(r, 14, p.getCaroPrecioConIva(), e, i);
+        e.texto(r, 15, estado(l), texto);
+    }
+
+    /** Sin precio la celda queda vacía: un 0 se leería como "lo regala". */
+    private void precio(Row r, int col, BigDecimal valor, ExcelEstilos e, int i) {
+        if (valor == null) e.texto(r, col, null, e.fila(i));
+        else e.numero(r, col, valor, e.filaValor(i));
     }
 
     // ── PDF ───────────────────────────────────────────────────
     public byte[] generarPdf() {
-        Integer empresaId = securityUtils.getEmpresaId();
-        List<ProductoEntity> productos = productoRepository.findByEmpresaId(empresaId);
-        if (productos == null) productos = List.of();
-
-        // Un solo query para todo el inventario — evita N+1
-        Map<Long, BigDecimal> stockMap = inventarioRepository.findBySucursalEmpresaId(empresaId)
-                .stream()
-                .collect(java.util.stream.Collectors.toMap(
-                        inv -> inv.getProducto().getId(),
-                        inv -> inv.getStockActual() != null ? inv.getStockActual() : BigDecimal.ZERO,
-                        (a, b) -> a.add(b) // sumar si hay múltiples sucursales
-                ));
+        List<ReporteInventarioLineaDto> lineas = lineas();
 
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-            PdfWriter writer = new PdfWriter(baos);
-            PdfDocument pdf = new PdfDocument(writer);
+            PdfDocument pdf = new PdfDocument(new PdfWriter(baos));
             Document document = new Document(pdf, PageSize.A4.rotate());
             document.setMargins(20, 20, 20, 20);
 
-            // ── Header ──────────────────────────────────────
-            addHeader(document, empresaId);
+            addHeader(document, securityUtils.getEmpresaId());
 
-            // ── Resumen (sin queries adicionales) ───────────
-            long activos   = productos.stream().filter(p -> Boolean.TRUE.equals(p.getActivo())).count();
-            long inactivos = productos.size() - activos;
-            long sinStock  = productos.stream().filter(p -> {
-                if (!Boolean.TRUE.equals(p.getActivo())) return false;
-                BigDecimal s = stockMap.getOrDefault(p.getId(), BigDecimal.ZERO);
-                return s.compareTo(BigDecimal.ZERO) == 0;
-            }).count();
+            long activos = lineas.stream().filter(l -> Boolean.TRUE.equals(l.getActivo())).count();
+            long sinStock = lineas.stream().filter(ReporteInventarioService::sinStock).count();
+            addResumen(document, lineas.size(), activos, sinStock, lineas.size() - activos);
 
-            addResumen(document, productos.size(), activos, sinStock, inactivos);
-
-            // ── Tabla ────────────────────────────────────────
             document.add(new Paragraph("Detalle de Productos")
-                .setBold().setFontSize(11).setFontColor(DARK_HEADER).setMarginTop(14).setMarginBottom(6));
-
-            Table tabla = new Table(UnitValue.createPercentArray(
-                    new float[]{0.7f, 1.6f, 0.9f, 0.4f, 0.75f, 0.75f, 0.35f, 0.55f}))
-                    .useAllAvailableWidth();
-
-            String[] headers = {"SKU", "Producto", "Categoría", "Stock", "Costo", "P. Venta", "IVA", "Estado"};
-            for (String h : headers) {
-                tabla.addCell(new com.itextpdf.layout.element.Cell()
-                    .add(new Paragraph(h))
-                    .setBold().setFontSize(8)
-                    .setBackgroundColor(DARK_HEADER)
-                    .setFontColor(ColorConstants.WHITE)
-                    .setBorder(Border.NO_BORDER)
-                    .setPadding(6));
-            }
-
-            int idx = 0;
-            for (ProductoEntity p : productos) {
-                BigDecimal stock = stockMap.getOrDefault(p.getId(), BigDecimal.ZERO);
-                boolean activo = Boolean.TRUE.equals(p.getActivo());
-                boolean ceroStock = activo && stock.compareTo(BigDecimal.ZERO) == 0;
-
-                com.itextpdf.kernel.colors.Color rowBg = (idx % 2 == 0)
-                        ? ColorConstants.WHITE : ZEBRA_GRAY;
-
-                String sku = p.getSku() != null ? p.getSku()
-                        : (p.getCodigoBarras() != null ? p.getCodigoBarras() : "—");
-                String nombre    = p.getNombre() != null ? p.getNombre() : "—";
-                String categoria = p.getCategoria() != null ? p.getCategoria().getNombre() : "—";
-                String iva       = p.getIvaPorcentaje() != null ? p.getIvaPorcentaje().toPlainString() + "%" : "0%";
-
-                addCell(tabla, sku,                              rowBg, TextAlignment.LEFT,   false);
-                addCell(tabla, nombre,                           rowBg, TextAlignment.LEFT,   false);
-                addCell(tabla, categoria,                        rowBg, TextAlignment.LEFT,   false);
-                addStockCell(tabla, stock.intValue(), ceroStock, rowBg);
-                addCell(tabla, formatCOP(p.getCosto()),          rowBg, TextAlignment.RIGHT,  false);
-                addCell(tabla, formatCOP(p.getPrecio()),         rowBg, TextAlignment.RIGHT,  true);
-                addCell(tabla, iva,                              rowBg, TextAlignment.CENTER, false);
-                addEstadoCell(tabla, activo, ceroStock, rowBg);
-
-                idx++;
-            }
-
-            if (productos.isEmpty()) {
-                tabla.addCell(new com.itextpdf.layout.element.Cell(1, 8)
-                    .add(new Paragraph("No hay productos registrados").setFontColor(TEXT_GRAY).setItalic())
-                    .setBorder(Border.NO_BORDER).setPadding(12).setTextAlignment(TextAlignment.CENTER));
-            }
-
-            document.add(tabla);
+                .setBold().setFontSize(11).setFontColor(DARK_HEADER).setMarginTop(14).setMarginBottom(2));
+            document.add(new Paragraph("Más barato y más caro: último precio de compra de cada proveedor, sin IVA. "
+                    + "Si solo hay un proveedor, o todos cobran igual, no se muestra el más caro.")
+                .setFontSize(7.5f).setFontColor(TEXT_GRAY).setMarginBottom(6));
+            document.add(tablaPdf(lineas));
 
             addFooter(document);
 
             document.close();
             return baos.toByteArray();
 
-        } catch (Exception e) {
-            log.error("Error generando PDF de inventario: {}", e.getMessage(), e);
-            throw new RuntimeException("Error generando PDF de inventario: " + e.getMessage(), e);
+        } catch (IOException ex) {
+            log.error("Error generando PDF de inventario: {}", ex.getMessage(), ex);
+            throw new IllegalStateException("Error generando PDF de inventario: " + ex.getMessage(), ex);
         }
+    }
+
+    private Table tablaPdf(List<ReporteInventarioLineaDto> lineas) {
+        String[] headers = {"SKU", "Producto", "Categoría", "Stock", "Costo", "IVA", "Costo + IVA", "P. Venta",
+                "Proveedor más barato", "Proveedor más caro", "Estado"};
+        Table tabla = new Table(UnitValue.createPercentArray(
+                new float[]{0.8f, 1.6f, 0.9f, 0.5f, 0.7f, 0.4f, 0.75f, 0.75f, 1.3f, 1.3f, 0.6f}))
+                .useAllAvailableWidth()
+                // Sin esto un SKU largo estira su columna y ahoga las de proveedor.
+                .setFixedLayout();
+        for (String h : headers) {
+            tabla.addHeaderCell(new Cell()
+                .add(new Paragraph(h))
+                .setBold().setFontSize(7.5f)
+                .setBackgroundColor(CABECERA)
+                .setFontColor(DARK_HEADER)
+                .setBorder(Border.NO_BORDER)
+                .setPadding(5));
+        }
+
+        int idx = 0;
+        for (ReporteInventarioLineaDto l : lineas) {
+            Color fondo = (idx++ % 2 == 0) ? ColorConstants.WHITE : ALTERNA;
+            PrecioProveedorProductoDto p = proveedores(l);
+
+            addCell(tabla, l.getSku(), fondo, TextAlignment.LEFT, false);
+            addCell(tabla, l.getNombre(), fondo, TextAlignment.LEFT, false);
+            addCell(tabla, l.getCategoria(), fondo, TextAlignment.LEFT, false);
+            addStockCell(tabla, l, fondo);
+            addCell(tabla, formatCOP(l.getCosto()), fondo, TextAlignment.RIGHT, false);
+            addCell(tabla, cantidad(l.getIvaPorcentaje()) + "%", fondo, TextAlignment.CENTER, false);
+            addCell(tabla, formatCOP(l.getCostoConIva()), fondo, TextAlignment.RIGHT, false);
+            addCell(tabla, formatCOP(l.getPrecio()), fondo, TextAlignment.RIGHT, true);
+            addProveedorCell(tabla, p.getBaratoProveedorNombre(), p.getBaratoPrecio(), GREEN_TEXT, fondo);
+            addProveedorCell(tabla, p.getCaroProveedorNombre(), p.getCaroPrecio(), RED_TEXT, fondo);
+            addEstadoCell(tabla, l, fondo);
+        }
+
+        if (lineas.isEmpty()) {
+            tabla.addCell(new Cell(1, headers.length)
+                .add(new Paragraph("No hay productos registrados").setFontColor(TEXT_GRAY).setItalic())
+                .setBorder(Border.NO_BORDER).setPadding(12).setTextAlignment(TextAlignment.CENTER));
+        }
+        return tabla;
+    }
+
+    /** Nunca null: un producto sin compras sale con las columnas de proveedor vacías. */
+    private static PrecioProveedorProductoDto proveedores(ReporteInventarioLineaDto l) {
+        return l.getProveedores() != null ? l.getProveedores() : new PrecioProveedorProductoDto();
+    }
+
+    private static boolean sinStock(ReporteInventarioLineaDto l) {
+        return Boolean.TRUE.equals(l.getActivo()) && l.getStock().signum() == 0;
+    }
+
+    private static String estado(ReporteInventarioLineaDto l) {
+        if (!Boolean.TRUE.equals(l.getActivo())) return "Inactivo";
+        return sinStock(l) ? "Sin stock" : "Activo";
     }
 
     // ── PDF helpers ───────────────────────────────────────────
@@ -280,13 +251,13 @@ public class ReporteInventarioService {
 
         // Banner superior
         Table banner = new Table(UnitValue.createPercentArray(new float[]{60, 40})).useAllAvailableWidth();
-        banner.addCell(new com.itextpdf.layout.element.Cell()
-            .add(new Paragraph("REPORTE DE INVENTARIO").setBold().setFontSize(16).setFontColor(ColorConstants.WHITE))
-            .setBackgroundColor(DARK_HEADER).setBorder(Border.NO_BORDER).setPadding(12));
-        banner.addCell(new com.itextpdf.layout.element.Cell()
-            .add(new Paragraph("Generado el " + LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")))
-                .setFontSize(9).setFontColor(ColorConstants.LIGHT_GRAY))
-            .setBackgroundColor(DARK_HEADER).setBorder(Border.NO_BORDER).setPadding(12)
+        banner.addCell(new Cell()
+            .add(new Paragraph("INFORME DE STOCK").setBold().setFontSize(16).setFontColor(DARK_HEADER))
+            .setBackgroundColor(CABECERA).setBorder(Border.NO_BORDER).setPadding(12));
+        banner.addCell(new Cell()
+            .add(new Paragraph("Generado el " + LocalDate.now().format(F_FECHA))
+                .setFontSize(9).setFontColor(TEXT_GRAY))
+            .setBackgroundColor(CABECERA).setBorder(Border.NO_BORDER).setPadding(12)
             .setTextAlignment(TextAlignment.RIGHT));
         document.add(banner);
 
@@ -296,9 +267,9 @@ public class ReporteInventarioService {
         Table companyTable = new Table(UnitValue.createPercentArray(new float[]{15, 85})).useAllAvailableWidth();
         companyTable.setBorder(Border.NO_BORDER);
 
-        com.itextpdf.layout.element.Cell logoCell = new com.itextpdf.layout.element.Cell()
+        Cell logoCell = new Cell()
             .setBorder(Border.NO_BORDER)
-            .setVerticalAlignment(com.itextpdf.layout.properties.VerticalAlignment.MIDDLE);
+            .setVerticalAlignment(VerticalAlignment.MIDDLE);
         if (empresa.getLogoUrl() != null && !empresa.getLogoUrl().isBlank()) {
             try {
                 Image logo = new Image(ImageDataFactory.create(empresa.getLogoUrl()));
@@ -310,9 +281,9 @@ public class ReporteInventarioService {
         }
         companyTable.addCell(logoCell);
 
-        com.itextpdf.layout.element.Cell infoCell = new com.itextpdf.layout.element.Cell()
+        Cell infoCell = new Cell()
             .setBorder(Border.NO_BORDER).setPaddingLeft(12)
-            .setVerticalAlignment(com.itextpdf.layout.properties.VerticalAlignment.MIDDLE);
+            .setVerticalAlignment(VerticalAlignment.MIDDLE);
         infoCell.add(new Paragraph(empresa.getRazonSocial()).setBold().setFontSize(13).setFontColor(DARK_HEADER));
         infoCell.add(new Paragraph("NIT: " + empresa.getNit() + (empresa.getDv() != null ? "-" + empresa.getDv() : ""))
             .setFontSize(9).setFontColor(TEXT_GRAY).setMarginTop(-4));
@@ -339,151 +310,65 @@ public class ReporteInventarioService {
 
     private void addResumenCard(Table grid, String label, String value,
                                 DeviceRgb bg, DeviceRgb textColor) {
-        com.itextpdf.layout.element.Cell cell = new com.itextpdf.layout.element.Cell()
+        Cell cell = new Cell()
             .setBackgroundColor(bg).setBorder(Border.NO_BORDER).setPadding(10).setMargin(3);
         cell.add(new Paragraph(label).setFontSize(8).setFontColor(TEXT_GRAY).setBold());
         cell.add(new Paragraph(value).setFontSize(16).setFontColor(textColor).setBold().setMarginTop(2));
         grid.addCell(cell);
     }
 
-    private void addCell(Table tabla, String value,
-                         com.itextpdf.kernel.colors.Color bg,
-                         TextAlignment align, boolean bold) {
-        Paragraph p = new Paragraph(value != null ? value : "—").setFontSize(8);
+    private void addCell(Table tabla, String value, Color bg, TextAlignment align, boolean bold) {
+        Paragraph p = new Paragraph(value != null && !value.isBlank() ? value : VACIO).setFontSize(7.5f);
         if (bold) p.setBold();
-        tabla.addCell(new com.itextpdf.layout.element.Cell()
-            .add(p)
-            .setBackgroundColor(bg)
-            .setBorder(Border.NO_BORDER)
-            .setPadding(5)
-            .setTextAlignment(align));
+        tabla.addCell(celda(bg, align).add(p));
     }
 
-    private void addStockCell(Table tabla, int stock,
-                              boolean ceroStock,
-                              com.itextpdf.kernel.colors.Color rowBg) {
-        DeviceRgb color = ceroStock ? RED_TEXT : GREEN_TEXT;
-        tabla.addCell(new com.itextpdf.layout.element.Cell()
-            .add(new Paragraph(String.valueOf(stock)).setFontSize(8).setBold().setFontColor(color))
-            .setBackgroundColor(rowBg)
-            .setBorder(Border.NO_BORDER)
-            .setPadding(5)
-            .setTextAlignment(TextAlignment.CENTER));
+    private void addStockCell(Table tabla, ReporteInventarioLineaDto l, Color bg) {
+        DeviceRgb color = l.getStock().signum() <= 0 ? RED_TEXT : GREEN_TEXT;
+        tabla.addCell(celda(bg, TextAlignment.CENTER)
+            .add(new Paragraph(cantidad(l.getStock())).setFontSize(7.5f).setBold().setFontColor(color)));
     }
 
-    private void addEstadoCell(Table tabla, boolean activo, boolean ceroStock,
-                               com.itextpdf.kernel.colors.Color rowBg) {
-        String label;
-        DeviceRgb color;
-        if (!activo) {
-            label = "Inactivo"; color = TEXT_GRAY;
-        } else if (ceroStock) {
-            label = "Sin stock"; color = AMBER_TEXT;
-        } else {
-            label = "Activo"; color = GREEN_TEXT;
+    /** Nombre del proveedor y, debajo, a cuánto lo vende. */
+    private void addProveedorCell(Table tabla, String nombre, BigDecimal precio, DeviceRgb color, Color bg) {
+        if (nombre == null) {
+            addCell(tabla, null, bg, TextAlignment.LEFT, false);
+            return;
         }
-        tabla.addCell(new com.itextpdf.layout.element.Cell()
-            .add(new Paragraph(label).setFontSize(7).setBold().setFontColor(color))
-            .setBackgroundColor(rowBg)
-            .setBorder(Border.NO_BORDER)
-            .setPadding(5)
-            .setTextAlignment(TextAlignment.CENTER));
+        tabla.addCell(celda(bg, TextAlignment.LEFT)
+            .add(new Paragraph(nombre).setFontSize(7.5f))
+            .add(new Paragraph(formatCOP(precio)).setFontSize(7.5f).setBold().setFontColor(color)));
+    }
+
+    private void addEstadoCell(Table tabla, ReporteInventarioLineaDto l, Color bg) {
+        DeviceRgb color = GREEN_TEXT;
+        if (!Boolean.TRUE.equals(l.getActivo())) color = TEXT_GRAY;
+        else if (sinStock(l)) color = AMBER_TEXT;
+        tabla.addCell(celda(bg, TextAlignment.CENTER)
+            .add(new Paragraph(estado(l)).setFontSize(7).setBold().setFontColor(color)));
+    }
+
+    private static Cell celda(Color bg, TextAlignment align) {
+        return new Cell().setBackgroundColor(bg).setBorder(Border.NO_BORDER).setPadding(4).setTextAlignment(align);
     }
 
     private void addFooter(Document document) {
         document.add(new Paragraph("\n\n"));
         document.add(new Table(UnitValue.createPercentArray(1)).useAllAvailableWidth()
-            .setBorder(new SolidBorder(ZEBRA_GRAY, 0.5f)));
+            .setBorder(new SolidBorder(LIGHT_BG, 0.5f)));
         document.add(new Paragraph("Este reporte es de uso interno. Impulsado por Aura POS — Gestión Inteligente")
             .setTextAlignment(TextAlignment.CENTER).setFontSize(8).setFontColor(TEXT_GRAY).setMarginTop(8));
     }
 
     // ── Helpers comunes ───────────────────────────────────────
-    private String formatCOP(BigDecimal v) {
-        if (v == null) return "$ 0";
-        return String.format("$ %,.0f", v).replace(",", ".");
+    private static String formatCOP(BigDecimal v) {
+        return String.format(ES_CO, "$ %,.0f", v != null ? v : BigDecimal.ZERO);
     }
 
-    private void setCell(Row row, int col, String val, CellStyle style) {
-        if (row == null) return;
-        Cell c = row.createCell(col);
-        c.setCellValue(val != null ? val : "");
-        c.setCellStyle(style);
-    }
-
-    private XSSFCellStyle crearEstiloHeader(XSSFWorkbook wb) {
-        XSSFCellStyle s = wb.createCellStyle();
-        s.setFillForegroundColor(new XSSFColor(new byte[]{(byte)0x5B,(byte)0x21,(byte)0xB6}, null));
-        s.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        s.setAlignment(HorizontalAlignment.CENTER);
-        s.setVerticalAlignment(VerticalAlignment.CENTER);
-        XSSFFont f = wb.createFont();
-        f.setBold(true); f.setColor(IndexedColors.WHITE.getIndex()); f.setFontHeightInPoints((short)10);
-        s.setFont(f); setBorder(s);
-        return s;
-    }
-
-    private XSSFCellStyle crearEstiloData(XSSFWorkbook wb, boolean alt) {
-        XSSFCellStyle s = wb.createCellStyle();
-        if (alt) {
-            s.setFillForegroundColor(new XSSFColor(new byte[]{(byte)0xF9,(byte)0xFA,(byte)0xFB}, null));
-            s.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        }
-        s.setAlignment(HorizontalAlignment.CENTER);
-        s.setVerticalAlignment(VerticalAlignment.CENTER);
-        XSSFFont f = wb.createFont(); f.setFontHeightInPoints((short)9);
-        s.setFont(f); setBorder(s);
-        return s;
-    }
-
-    private XSSFCellStyle crearEstiloSinStock(XSSFWorkbook wb) {
-        XSSFCellStyle s = wb.createCellStyle();
-        s.setFillForegroundColor(new XSSFColor(new byte[]{(byte)0xFE,(byte)0xE2,(byte)0xE2}, null));
-        s.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        s.setAlignment(HorizontalAlignment.CENTER);
-        s.setVerticalAlignment(VerticalAlignment.CENTER);
-        XSSFFont f = wb.createFont(); f.setFontHeightInPoints((short)9);
-        f.setColor(new XSSFColor(new byte[]{(byte)0x99,(byte)0x1B,(byte)0x1B}, null));
-        s.setFont(f); setBorder(s);
-        return s;
-    }
-
-    private XSSFCellStyle crearEstiloInactivo(XSSFWorkbook wb) {
-        XSSFCellStyle s = wb.createCellStyle();
-        s.setFillForegroundColor(new XSSFColor(new byte[]{(byte)0xF3,(byte)0xF4,(byte)0xF6}, null));
-        s.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        s.setAlignment(HorizontalAlignment.CENTER);
-        s.setVerticalAlignment(VerticalAlignment.CENTER);
-        XSSFFont f = wb.createFont(); f.setFontHeightInPoints((short)9);
-        f.setColor(new XSSFColor(new byte[]{(byte)0x9C,(byte)0xA3,(byte)0xAF}, null));
-        s.setFont(f); setBorder(s);
-        return s;
-    }
-
-    private XSSFCellStyle crearEstiloTitulo(XSSFWorkbook wb) {
-        XSSFCellStyle s = wb.createCellStyle();
-        s.setAlignment(HorizontalAlignment.CENTER);
-        s.setVerticalAlignment(VerticalAlignment.CENTER);
-        XSSFFont f = wb.createFont(); f.setBold(true); f.setFontHeightInPoints((short)14);
-        f.setColor(new XSSFColor(new byte[]{(byte)0x5B,(byte)0x21,(byte)0xB6}, null));
-        s.setFont(f);
-        return s;
-    }
-
-    private XSSFCellStyle crearEstiloSub(XSSFWorkbook wb) {
-        XSSFCellStyle s = wb.createCellStyle();
-        s.setAlignment(HorizontalAlignment.CENTER);
-        s.setVerticalAlignment(VerticalAlignment.CENTER);
-        XSSFFont f = wb.createFont(); f.setFontHeightInPoints((short)9);
-        f.setColor(new XSSFColor(new byte[]{(byte)0x6B,(byte)0x72,(byte)0x80}, null));
-        s.setFont(f);
-        return s;
-    }
-
-    private void setBorder(XSSFCellStyle s) {
-        s.setBorderLeft(BorderStyle.THIN);   s.setLeftBorderColor(IndexedColors.GREY_25_PERCENT.getIndex());
-        s.setBorderRight(BorderStyle.THIN);  s.setRightBorderColor(IndexedColors.GREY_25_PERCENT.getIndex());
-        s.setBorderTop(BorderStyle.THIN);    s.setTopBorderColor(IndexedColors.GREY_25_PERCENT.getIndex());
-        s.setBorderBottom(BorderStyle.THIN); s.setBottomBorderColor(IndexedColors.GREY_25_PERCENT.getIndex());
+    /** Cantidad sin ceros de relleno: 12, 1.250,5. */
+    private static String cantidad(BigDecimal v) {
+        NumberFormat f = NumberFormat.getNumberInstance(ES_CO);
+        f.setMaximumFractionDigits(4);
+        return f.format(v != null ? v : BigDecimal.ZERO);
     }
 }

@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.cloud_technological.aura_pos.dto.dashboard.ProyeccionVentaInventarioDto;
 import com.cloud_technological.aura_pos.dto.dashboard.LoteVencimientoDto;
 import com.cloud_technological.aura_pos.dto.dashboard.MovimientoRecienteDto;
 import com.cloud_technological.aura_pos.dto.dashboard.ProductoStockBajoDto;
@@ -200,6 +201,38 @@ public class DashboardQueryRepository {
         MapSqlParameterSource params = new MapSqlParameterSource("empresaId", empresaId);
         BigDecimal result = jdbcTemplate.queryForObject(alcanceSede.aplicar(sql, params), params, BigDecimal.class);
         return result != null ? result : BigDecimal.ZERO;
+    }
+
+    /**
+     * Lo que valdría vender todo el inventario al Precio 1, sin IVA. Quedan fuera
+     * los insumos (no se venden), las existencias negativas y los productos sin
+     * precio, que se cuentan aparte para avisar.
+     */
+    public ProyeccionVentaInventarioDto proyeccionVentaInventario(Integer empresaId) {
+        String sql = """
+            SELECT COALESCE(SUM(x.stock * x.base), 0)             AS valor_venta,
+                   COALESCE(SUM(x.stock * (x.base - x.costo))
+                            FILTER (WHERE x.base > 0), 0)         AS ganancia,
+                   COUNT(DISTINCT x.id) FILTER (WHERE x.base = 0) AS productos_sin_precio
+              FROM (
+                SELECT p.id,
+                       i.stock_actual AS stock,
+                       COALESCE(p.costo, 0) AS costo,
+                       COALESCE(p.precio, 0) / CASE WHEN COALESCE(p.iva_incluido, FALSE)
+                           THEN 1 + COALESCE(p.iva_porcentaje, 0) / 100 ELSE 1 END AS base
+                  FROM inventario i
+                  JOIN producto p ON p.id = i.producto_id
+                  JOIN sucursal s ON s.id = i.sucursal_id
+                 WHERE s.empresa_id = :empresaId /*SEDE:s.id*/
+                   AND p.deleted_at IS NULL
+                   AND p.activo = TRUE
+                   AND p.uso_producto <> 'INSUMO'
+                   AND i.stock_actual > 0
+              ) x
+        """;
+        MapSqlParameterSource params = new MapSqlParameterSource("empresaId", empresaId);
+        return jdbcTemplate.queryForObject(alcanceSede.aplicar(sql, params), params,
+                new BeanPropertyRowMapper<>(ProyeccionVentaInventarioDto.class));
     }
 
     // Ventas por día de la semana actual (para gráfica)

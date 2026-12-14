@@ -2,6 +2,8 @@ package com.cloud_technological.aura_pos.dto.productos;
 
 import java.math.BigDecimal;
 
+import com.cloud_technological.aura_pos.utils.CostoIva;
+
 import lombok.Getter;
 import lombok.Setter;
 
@@ -29,4 +31,9 @@ public class ProductoInventarioDto {
     private String unidadAbreviatura;
     private String usoProducto;
     private String clasificacion;
+
+    /** Costo con el IVA del producto ({@code costo} va sin IVA). */
+    public BigDecimal getCostoConIva() {
+        return CostoIva.conIva(costo, ivaPorcentaje);
+    }
 }
