@@ -335,6 +335,46 @@ class ComprobanteOrigenFondosTest {
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
     }
 
+    // ── Cuadre a centavos ───────────────────────────────────────────────
+
+    @Test
+    @DisplayName("El residuo de coma flotante del navegador no descuadra el recibo")
+    void residuoDeComaFlotanteNoDescuadra() {
+        origenEsCaja();
+        CreateComprobanteDto dto = comprobanteEgreso();
+        dto.setTipoComprobante("RC");
+        dto.setDetalles(new ArrayList<>(List.of(
+                linea(1305L, "0", "100000.46", CreateAsientoDetalleDto.ORIGEN_CARTERA),
+                linea(1305L, "0", "67998.46", CreateAsientoDetalleDto.ORIGEN_CARTERA),
+                linea(null, "167998.91999999998", "0", CreateAsientoDetalleDto.ORIGEN_BANCO))));
+        dto.setAplicaciones(List.of(
+                aplicacion("CXC", 42L, "100000.46"), aplicacion("CXC", 43L, "67998.46")));
+
+        service.crearComprobante(EMPRESA_ID, USUARIO_ID, dto);
+
+        verify(repo).save(asientoCaptor.capture());
+        AsientoContableEntity asiento = asientoCaptor.getValue();
+        assertEquals(new BigDecimal("167998.92"), asiento.getTotalDebito());
+        assertEquals(new BigDecimal("167998.92"), asiento.getTotalCredito());
+        assertEquals(new BigDecimal("167998.92"), asiento.getDetalles().get(2).getDebito());
+        // Todo es cartera: el residuo tampoco puede dejar un movimiento suelto.
+        verify(movimientoCajaRepo, never()).save(any(MovimientoCajaEntity.class));
+    }
+
+    @Test
+    @DisplayName("Un centavo de diferencia real se sigue rechazando")
+    void unCentavoRealSeRechaza() {
+        origenEsCaja();
+        CreateComprobanteDto dto = comprobanteEgreso();
+        dto.getDetalles().get(1).setCredito(new BigDecimal("99999.99"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.crearComprobante(EMPRESA_ID, USUARIO_ID, dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(repo, never()).save(any(AsientoContableEntity.class));
+    }
+
     // ── El soporte imprimible ───────────────────────────────────────────
 
     @Test

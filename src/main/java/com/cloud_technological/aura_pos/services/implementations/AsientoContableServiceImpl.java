@@ -1,6 +1,7 @@
 package com.cloud_technological.aura_pos.services.implementations;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -99,10 +100,10 @@ public class AsientoContableServiceImpl implements AsientoContableService {
     @Transactional
     public AsientoContableTableDto crear(Integer empresaId, Integer usuarioId, CreateAsientoDto dto) {
         BigDecimal totalDebito = dto.getDetalles().stream()
-                .map(d -> d.getDebito() != null ? d.getDebito() : BigDecimal.ZERO)
+                .map(d -> aCentavos(d.getDebito()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal totalCredito = dto.getDetalles().stream()
-                .map(d -> d.getCredito() != null ? d.getCredito() : BigDecimal.ZERO)
+                .map(d -> aCentavos(d.getCredito()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         AsientoBalanceValidator.validarCuadre(totalDebito, totalCredito);
@@ -123,8 +124,8 @@ public class AsientoContableServiceImpl implements AsientoContableService {
                 .map(d -> AsientoDetalleEntity.builder()
                         .cuentaId(d.getCuentaId())
                         .descripcion(d.getDescripcion())
-                        .debito(d.getDebito() != null ? d.getDebito() : BigDecimal.ZERO)
-                        .credito(d.getCredito() != null ? d.getCredito() : BigDecimal.ZERO)
+                        .debito(aCentavos(d.getDebito()))
+                        .credito(aCentavos(d.getCredito()))
                         .terceroId(d.getTerceroId())
                         .centroCostoId(d.getCentroCostoId())
                         .build())
@@ -239,10 +240,10 @@ public class AsientoContableServiceImpl implements AsientoContableService {
     private AsientoContableTableDto guardarComprobante(Integer empresaId, Integer usuarioId,
             CreateComprobanteDto dto, AsientoContableEntity existente) {
         BigDecimal totalDebito = dto.getDetalles().stream()
-                .map(d -> d.getDebito() != null ? d.getDebito() : BigDecimal.ZERO)
+                .map(d -> aCentavos(d.getDebito()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal totalCredito = dto.getDetalles().stream()
-                .map(d -> d.getCredito() != null ? d.getCredito() : BigDecimal.ZERO)
+                .map(d -> aCentavos(d.getCredito()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         AsientoBalanceValidator.validarCuadre(totalDebito, totalCredito);
@@ -307,8 +308,8 @@ public class AsientoContableServiceImpl implements AsientoContableService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Cada línea del comprobante debe tener una cuenta contable");
             }
-            BigDecimal debito = d.getDebito() != null ? d.getDebito() : BigDecimal.ZERO;
-            BigDecimal credito = d.getCredito() != null ? d.getCredito() : BigDecimal.ZERO;
+            BigDecimal debito = aCentavos(d.getDebito());
+            BigDecimal credito = aCentavos(d.getCredito());
             if (esContrapartida) {
                 montoContrapartida = montoContrapartida.add(debito).add(credito);
             }
@@ -557,6 +558,18 @@ public class AsientoContableServiceImpl implements AsientoContableService {
     public String siguienteConsecutivo(Integer empresaId, String tipoComprobante) {
         String tipo = tipoComprobante != null ? tipoComprobante.trim().toUpperCase() : "CD";
         return queryRepo.siguienteNumeroComprobante(empresaId, tipo);
+    }
+
+    /**
+     * Valor de una línea a centavos, la escala con que se guarda (nulo = cero).
+     * El navegador suma en coma flotante y puede enviar 167998.91999999998 en vez
+     * de 167998.92: sin esto un comprobante cuadrado se rechaza como descuadrado.
+     */
+    private static BigDecimal aCentavos(BigDecimal valor) {
+        if (valor == null) {
+            return BigDecimal.ZERO;
+        }
+        return valor.scale() > 2 ? valor.setScale(2, RoundingMode.HALF_UP) : valor;
     }
 
     private static boolean isBlank(String s) {
